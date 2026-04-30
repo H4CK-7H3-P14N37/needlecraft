@@ -52,7 +52,8 @@ def print_scan_report(customer_name, cidr_list, udp, pdns, tls, json_output, url
                     "CUSTOMER": customer_name
                 }
             )
-            tls_cipher_results_list,certs_results_list,_,_ = pincushionsslscan_obj.run_sslscan_list(http_url_list)
+            tls_url_list = [u for u in http_url_list if u.startswith('https://')]
+            tls_cipher_results_list,certs_results_list,_,_ = pincushionsslscan_obj.run_sslscan_list(tls_url_list)
             del pincushionsslscan_obj
     internetdb_table = None
     internetdb_results = []
@@ -90,9 +91,20 @@ def print_scan_report(customer_name, cidr_list, udp, pdns, tls, json_output, url
     if json_output:
         tmp_dict = {}
         if open_ports_list:
-            tmp_dict.update({
-                "Ports Found": open_ports_list
-            })
+            ports_dict = {}
+            for port_row in open_ports_list:
+                parts = port_row.split(":", 4)
+                if len(parts) < 4:
+                    continue
+                ip = parts[0]
+                proto = parts[2]
+                port = parts[3]
+                banner = parts[4].strip() if len(parts) > 4 else ""
+                port_key = f"{proto}/{port}"
+                ports_dict.setdefault(ip, {}).setdefault(port_key, [])
+                if banner:
+                    ports_dict[ip][port_key].append(banner)
+            tmp_dict["Ports Found"] = ports_dict
         if http_url_list:
             tmp_dict.update({
                 "URLs Found": http_url_list
