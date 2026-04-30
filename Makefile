@@ -24,7 +24,7 @@ install:
 	unzip ./chromedriver.zip -d ${prefix}/opt/
 	unzip ./chrome-linux.zip -d ${prefix}/opt/
 	# install python from source to support nmap and be optimized
-	curl -Lo "./python3.tgz" "https://www.python.org/ftp/python/3.14.2/Python-3.14.2.tgz"
+	curl -Lo "./python3.tgz" "https://www.python.org/ftp/python/3.14.4/Python-3.14.4.tgz"
 	tar zxvf ./python3.tgz
 	cd Python-* && ./configure --enable-loadable-sqlite-extensions --prefix=${prefix}/opt/python3 --enable-optimizations && make &&	make install && cd ..
 	# create virtual environment
@@ -58,6 +58,14 @@ install:
 	#systemctl enable tor
 	# clean up downloaded source code files
 	rm -rf nmap-* nmap.tgz chromedriver.zip chrome-linux.zip python3.tgz Python-*
+
+update:
+	cp -r api_classes ${prefix}/
+	cp -r config ${prefix}/
+	cp exercism ${prefix}/
+	cp exercism.py ${prefix}/
+	cp salvare ${prefix}/
+	cp salvare.py ${prefix}/
 
 clean:
 	rm -rf ${prefix}/

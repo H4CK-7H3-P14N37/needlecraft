@@ -21,7 +21,7 @@ def print_search_report(search_term, short):
     del voodoo_obj
     return results
 
-def print_scan_report(customer_name, cidr_list, udp, pdns, tls, json_output, urls, internetdb):
+def print_scan_report(customer_name, cidr_list, udp, pdns, tls, json_output, urls, internetdb, top_tcp=False, skip_nmap=False):
     filepath_list = []
     voodoo_obj = Voodoo()
     pincushion_obj = PinCushionScan(
@@ -34,7 +34,7 @@ def print_scan_report(customer_name, cidr_list, udp, pdns, tls, json_output, url
         attack_surface_url_filename,
         open_ports_list,
         http_url_list
-    ) = pincushion_obj.save_report(cidr_list, udp, pdns)
+    ) = pincushion_obj.save_report(cidr_list, udp, pdns, top_tcp, skip_nmap)
     screenshots_file_list = []
     tls_cipher_results_list = []
     certs_results_list = []
@@ -302,6 +302,8 @@ if __name__ == "__main__":
     parser_scan.add_argument('-t', '--tls',action='store_true', help='enable tls scanning')
     parser_scan.add_argument('-j', '--json',action='store_true', help='enable json output')
     parser_scan.add_argument('-idb', '--internetdb', action='store_true', help='internetdb results output')
+    parser_scan.add_argument('-T', '--top-tcp', action='store_true', help='scan only the top 100 TCP ports instead of all 65535')
+    parser_scan.add_argument('-N', '--skip-nmap', action='store_true', help='skip nmap follow-up banner scans, use masscan results only')
     parser_scan.add_argument('-e', '--email', required=False, help='email results output')
     
 
@@ -375,8 +377,8 @@ if __name__ == "__main__":
 
     # process scanning
     elif 'cidr_list' in args_dict.keys():
-        text_report, zip_file_path = print_scan_report(args.customer_name, args.cidr_list, args.udp, args.pdns, args.tls, args.json, args.urls, args.internetdb)
-        print(text_report)
+        text_report, zip_file_path = print_scan_report(args.customer_name, args.cidr_list, args.udp, args.pdns, args.tls, args.json, args.urls, args.internetdb, args.top_tcp, args.skip_nmap)
+        # print(text_report)
         print(f"Compressed Results: {zip_file_path}")
         if args.email:
             email_results(args.customer_name, args.email, text_report, zip_file_path)
