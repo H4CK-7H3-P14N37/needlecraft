@@ -13,7 +13,8 @@ import requests
 
 if sys.version_info < (3, 13):
     raise RuntimeError(
-        f"Python 3.13 or greater is required (running {sys.version_info.major}.{sys.version_info.minor})"
+        f"Python 3.13 or greater is required "
+        f"(running {sys.version_info.major}.{sys.version_info.minor})"
     )
 from pathlib import Path
 from collections import defaultdict
@@ -30,7 +31,10 @@ from .mail_api import MailAPI
 
 
 class PinCushionScan:
-    """Orchestrates masscan/nmap port scanning, screenshot capture, SSL auditing, and OSINT lookups."""
+    """
+    Orchestrates masscan/nmap port scanning, screenshot capture, SSL auditing,
+    and OSINT lookups.
+    """
 
     def __init__(self, **kwargs):
         """Initialize scan configuration, binary paths, and output directory."""
@@ -55,9 +59,8 @@ class PinCushionScan:
         self.voodoo_obj = Voodoo(**kwargs)
         if not os.path.isdir(self.base_dir):
             os.makedirs(self.base_dir, exist_ok=True)
-        # NOTE: anything below 4 will cause nmap to disable parrallelism and it will run one host at a time,
-        # which is not what we want. 4 is a good balance of speed and reliability for
-        # large scans, but feel free to adjust as needed.
+        # NOTE: anything below 4 will cause nmap to disable parallelism and run one host at a time,
+        # which is not what we want. 4 is a good balance of speed and reliability for large scans.
         self.nmap_timing_num = 4
         self.dns_server = "1.1.1.1"
         self.eyewitness_bin = (
@@ -99,7 +102,7 @@ class PinCushionScan:
 
         if show:
             if os.path.exists(config_path):
-                with open(config_path) as f:
+                with open(config_path, encoding="utf-8") as f:
                     current = json.load(f)
                 print(json.dumps(current, indent=4))
             else:
@@ -121,24 +124,24 @@ class PinCushionScan:
         os.makedirs(config_dir, exist_ok=True)
         existing = {}
         if os.path.exists(config_path):
-            with open(config_path) as f:
+            with open(config_path, encoding="utf-8") as f:
                 existing = json.load(f)
         existing.update(updates)
-        with open(config_path, "w") as f:
+        with open(config_path, "w", encoding="utf-8") as f:
             json.dump(existing, f, indent=4)
         print(f"Written to {config_path}")
 
         # Write /etc/environment (requires root)
         if os.geteuid() != 0:
             print("Root required for /etc/environment — re-running with sudo...")
-            result = subprocess.run(["sudo"] + sys.argv)
+            result = subprocess.run(["sudo"] + sys.argv, check=False)
             sys.exit(result.returncode)
 
         env_path = "/etc/environment"
         env_dict = {}
         header_lines = []
         if os.path.exists(env_path):
-            with open(env_path) as f:
+            with open(env_path, encoding="utf-8") as f:
                 for line in f:
                     line = line.rstrip()
                     if "=" in line and not line.startswith("#"):
@@ -147,7 +150,7 @@ class PinCushionScan:
                     else:
                         header_lines.append(line)
         env_dict.update(updates)
-        with open(env_path, "w") as f:
+        with open(env_path, "w", encoding="utf-8") as f:
             for line in header_lines:
                 f.write(line + "\n")
             for k, v in env_dict.items():
@@ -159,7 +162,7 @@ class PinCushionScan:
         """Install apt system dependencies and configure tor. Elevates via sudo if not root."""
         if os.geteuid() != 0:
             print("Root required — re-running with sudo...")
-            result = subprocess.run(["sudo"] + sys.argv)
+            result = subprocess.run(["sudo"] + sys.argv, check=False)
             sys.exit(result.returncode)
 
         apt_packages = [
@@ -175,7 +178,7 @@ class PinCushionScan:
             "libgirepository-2.0-dev", "nano",
         ]
         print("Installing system packages via apt...")
-        result = subprocess.run(["apt", "install", "-y"] + apt_packages)
+        result = subprocess.run(["apt", "install", "-y"] + apt_packages, check=False)
         if result.returncode != 0:
             raise RuntimeError(f"apt install failed with exit code {result.returncode}")
 
@@ -219,7 +222,7 @@ class PinCushionScan:
             "-iL", ip_list_filename,
             "--rate", "100000",
         ]
-        completed_process_obj = subprocess.run(cmd_list)
+        completed_process_obj = subprocess.run(cmd_list, check=False)
         if completed_process_obj.returncode == 0:
             return output_filename
         return ''
@@ -255,7 +258,7 @@ class PinCushionScan:
             output_pcap_filename,
             "--tcp-mss",
         ]
-        completed_process_obj = subprocess.run(cmd_list)
+        completed_process_obj = subprocess.run(cmd_list, check=False)
         if completed_process_obj.returncode == 0:
             return output_filename
         return ''
@@ -279,6 +282,16 @@ class PinCushionScan:
                 c=count(): int(n) -
                 next(c)))
 
+    @staticmethod
+    def load_masscan_json(filename):
+        """Load a masscan JSON output file; return an ip -> ports list mapping."""
+        with open(filename, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        combined = defaultdict(list)
+        for entry in data:
+            combined[entry.get("ip")].extend(entry.get("ports", []))
+        return combined
+
     def nmap_banner_cmd_from_masscan(self, masscan_json_filename):
         """
         Builds per-port nmap commands for TCP ports masscan did not fingerprint.
@@ -287,25 +300,13 @@ class PinCushionScan:
         """
         if os.path.getsize(masscan_json_filename) == 0:
             return []
-        combined_dict = {}
-        with open(masscan_json_filename, "r", encoding="utf-8") as f:
-            masscan_data = json.load(f)
-        for d in masscan_data:
-            ip_addr = d.get('ip')
-            ports = d.get('ports', [])
-            if ip_addr not in combined_dict:
-                combined_dict[ip_addr] = ports
-            else:
-                combined_dict[ip_addr].extend(ports)
-        # First pass: collect every (ip, port) pair that has a banner in any
-        # entry
-        has_banner = set()
-        for ip_addr, ports in combined_dict.items():
-            for port in ports:
-                service = port.get('service') or {}
-                if service.get('banner', '').strip():
-                    has_banner.add((ip_addr, port.get('port')))
-        # Second pass: build port -> {ips} mapping for unfingerprinted pairs
+        combined_dict = self.load_masscan_json(masscan_json_filename)
+        has_banner = {
+            (ip, port.get("port"))
+            for ip, ports in combined_dict.items()
+            for port in ports
+            if (port.get("service") or {}).get("banner", "").strip()
+        }
         port_to_ips = {}
         for ip_addr, ports in combined_dict.items():
             for port in ports:
@@ -317,12 +318,8 @@ class PinCushionScan:
         cmd_list = []
         for port_num, ip_set in port_to_ips.items():
             ts = datetime.datetime.now().isoformat()
-            ip_filename = os.path.join(
-                self.base_dir,
-                f"nmap_iplist_{port_num}_{ts}.txt")
-            nmap_output_filename = os.path.join(
-                self.base_dir,
-                f"nmap_{port_num}_{ts}.xml")
+            ip_filename = os.path.join(self.base_dir, f"nmap_iplist_{port_num}_{ts}.txt")
+            nmap_output_filename = os.path.join(self.base_dir, f"nmap_{port_num}_{ts}.xml")
             with open(ip_filename, "w", encoding="utf-8") as f:
                 for ip_str in sorted(ip_set):
                     f.write(f"{ip_str}\n")
@@ -337,24 +334,15 @@ class PinCushionScan:
         return cmd_list
 
     def parse_masscan_tcp_json(self, masscan_json_filename, pdns_lookup=False):
-        """Returns (port_data_list, http_port_list) for TCP ports masscan successfully fingerprinted."""
-        port_data_list = []
-        http_port_list = []
-        if not masscan_json_filename or not os.path.isfile(
-                masscan_json_filename):
+        """Returns (port_data_list, http_port_list) for TCP ports masscan fingerprinted."""
+        port_data_list, http_port_list = [], []
+        if not masscan_json_filename or not os.path.isfile(masscan_json_filename):
             return port_data_list, http_port_list
         if os.path.getsize(masscan_json_filename) == 0:
             return port_data_list, http_port_list
-        with open(masscan_json_filename, "r", encoding="utf-8") as f:
-            masscan_data = json.load(f)
-        combined_dict = {}
-        for d in masscan_data:
-            ip_addr = d.get('ip')
-            ports = d.get('ports', [])
-            if ip_addr not in combined_dict:
-                combined_dict[ip_addr] = ports
-            else:
-                combined_dict[ip_addr].extend(ports)
+        combined_dict = self.load_masscan_json(masscan_json_filename)
+        tls_names = {'https', 'ssl', 'tls', 'TLS', 'X509', 'x509'}
+        web_names = tls_names | {'http', 'blackice-icecap'}
         for ip_addr, ports in combined_dict.items():
             for port in ports:
                 service = port.get('service') or {}
@@ -366,36 +354,25 @@ class PinCushionScan:
                 status = port.get('status', 'open')
                 service_name = service.get('name', '')
                 banner_clean = banner.replace('\n', ' ').strip()
-                if port_number:
-                    port_data_list.append(
-                        f"{ip_addr}:{status}:{proto}:{port_number}:{banner_clean}")
-                    _tls_service_names = {'https', 'ssl', 'tls', 'TLS', 'X509', 'x509'}
-                    _web_service_names = _tls_service_names | {'http', 'blackice-icecap'}
-                    is_tls = (
-                        service_name in _tls_service_names or
-                        'tls/' in banner.lower() or
-                        banner[:3] == 'MII'
-                    )
-                    is_web = service_name in _web_service_names or banner.startswith('HTTP/') or is_tls
-                    if is_web or is_tls:
-                        scheme = 'https' if is_tls else 'http'
-                        http_port_list.append(
-                            f"{scheme}://{ip_addr}:{port_number}/")
-                        if pdns_lookup:
-                            pdns_record_list = self.voodoo_obj.get_pdns_list(
-                                ip_addr)
-                            if pdns_record_list:
-                                if len(pdns_record_list) > 30:
-                                    pdns_record_list = pdns_record_list[:30]
-                                for dns_name in pdns_record_list:
-                                    http_port_list.append(
-                                        f"{scheme}://{dns_name}:{port_number}/")
+                if not port_number:
+                    continue
+                port_data_list.append(f"{ip_addr}:{status}:{proto}:{port_number}:{banner_clean}")
+                is_tls = (
+                    service_name in tls_names
+                    or 'tls/' in banner.lower()
+                    or banner[:3] == 'MII'
+                )
+                if service_name in web_names or banner.startswith('HTTP/') or is_tls:
+                    scheme = 'https' if is_tls else 'http'
+                    http_port_list.append(f"{scheme}://{ip_addr}:{port_number}/")
+                    if pdns_lookup:
+                        http_port_list.extend(self.expand_pdns_urls(ip_addr, scheme, port_number))
         return port_data_list, http_port_list
 
     def run_nmap_command(self, cmd_str, output_filename):
         """run name command"""
         cmd_list = cmd_str.split()
-        completed_process_obj = subprocess.run(cmd_list)
+        completed_process_obj = subprocess.run(cmd_list, check=False)
         if completed_process_obj.returncode == 0:
             return output_filename
         return ''
@@ -428,7 +405,7 @@ class PinCushionScan:
             "-oJ", output_filename,
             "-iL", ip_list_filename,
         ]
-        completed_process_obj = subprocess.run(cmd_list)
+        completed_process_obj = subprocess.run(cmd_list, check=False)
         if completed_process_obj.returncode == 0:
             return output_filename
         return ''
@@ -436,21 +413,11 @@ class PinCushionScan:
     def parse_masscan_udp_json(self, masscan_json_filename):
         """Returns port_data_list for UDP ports masscan successfully fingerprinted (has banner)."""
         port_data_list = []
-        if not masscan_json_filename or not os.path.isfile(
-                masscan_json_filename):
+        if not masscan_json_filename or not os.path.isfile(masscan_json_filename):
             return port_data_list
         if os.path.getsize(masscan_json_filename) == 0:
             return port_data_list
-        with open(masscan_json_filename, "r", encoding="utf-8") as f:
-            masscan_data = json.load(f)
-        combined_dict = {}
-        for d in masscan_data:
-            ip_addr = d.get('ip')
-            ports = d.get('ports', [])
-            if ip_addr not in combined_dict:
-                combined_dict[ip_addr] = ports
-            else:
-                combined_dict[ip_addr].extend(ports)
+        combined_dict = self.load_masscan_json(masscan_json_filename)
         for ip_addr, ports in combined_dict.items():
             for port in ports:
                 service = port.get('service') or {}
@@ -472,30 +439,17 @@ class PinCushionScan:
         Groups IPs by port so each nmap invocation targets only the IPs that
         need that specific port probed. Returns a list of (cmd_str, output_filename).
         """
-        if not masscan_udp_json_filename or not os.path.isfile(
-                masscan_udp_json_filename):
+        if not masscan_udp_json_filename or not os.path.isfile(masscan_udp_json_filename):
             return []
         if os.path.getsize(masscan_udp_json_filename) == 0:
             return []
-        combined_dict = {}
-        with open(masscan_udp_json_filename, "r", encoding="utf-8") as f:
-            masscan_data = json.load(f)
-        for d in masscan_data:
-            ip_addr = d.get('ip')
-            ports = d.get('ports', [])
-            if ip_addr not in combined_dict:
-                combined_dict[ip_addr] = ports
-            else:
-                combined_dict[ip_addr].extend(ports)
-        # First pass: collect every (ip, port) pair that has a banner in any
-        # entry
-        has_banner = set()
-        for ip_addr, ports in combined_dict.items():
-            for port in ports:
-                service = port.get('service') or {}
-                if service.get('banner', '').strip():
-                    has_banner.add((ip_addr, port.get('port')))
-        # Second pass: build port -> {ips} mapping for unfingerprinted pairs
+        combined_dict = self.load_masscan_json(masscan_udp_json_filename)
+        has_banner = {
+            (ip, port.get("port"))
+            for ip, ports in combined_dict.items()
+            for port in ports
+            if (port.get("service") or {}).get("banner", "").strip()
+        }
         port_to_ips = {}
         for ip_addr, ports in combined_dict.items():
             for port in ports:
@@ -507,12 +461,8 @@ class PinCushionScan:
         cmd_list = []
         for port_num, ip_set in port_to_ips.items():
             ts = datetime.datetime.now().isoformat()
-            ip_filename = os.path.join(
-                self.base_dir,
-                f"nmap_udp_iplist_{port_num}_{ts}.txt")
-            nmap_output_filename = os.path.join(
-                self.base_dir,
-                f"nmap_udp_{port_num}_{ts}.xml")
+            ip_filename = os.path.join(self.base_dir, f"nmap_udp_iplist_{port_num}_{ts}.txt")
+            nmap_output_filename = os.path.join(self.base_dir, f"nmap_udp_{port_num}_{ts}.xml")
             with open(ip_filename, "w", encoding="utf-8") as f:
                 for ip_str in sorted(ip_set):
                     f.write(f"{ip_str}\n")
@@ -526,115 +476,128 @@ class PinCushionScan:
             ))
         return cmd_list
 
+    @staticmethod
+    def get_banner_from_scripts(script):
+        """Extract the banner text from an nmap script element (dict or list)."""
+        if isinstance(script, dict):
+            return script.get('@output', '') if script.get('@id') == 'banner' else ''
+        if isinstance(script, list):
+            return next((s.get('@output', '') for s in script if s.get('@id') == 'banner'), '')
+        return ''
+
+    def expand_pdns_urls(self, ip_addr, scheme, port_number):
+        """Return additional scheme://name:port/ URLs from passive DNS for ip_addr, capped at 30."""
+        records = self.voodoo_obj.get_pdns_list(ip_addr)
+        if not records:
+            return []
+        return [f"{scheme}://{name}:{port_number}/" for name in records[:30]]
+
+    def parse_nmap_port_entry(self, port, ip_addr, pdns_lookup):
+        """Parse one nmap port dict; return (status_str_or_None, http_urls)."""
+        state = port.get('state') or {}
+        status = state.get('@state') if isinstance(state, dict) else None
+        port_number = port.get('@portid') if status in ('open', 'closed') else None
+        port_protocol = port.get('@protocol') if status in ('open', 'closed') else None
+
+        banner = self.get_banner_from_scripts(port.get('script'))
+        service = port.get('service') or {}
+        name = service.get('@name', '')
+        product = service.get('@product', '')
+        extra_info = service.get('@extrainfo', '')
+        service_name = f"{name} {product} {extra_info}".replace(":", " ")
+
+        http_urls = []
+        if name in ('http', 'https', 'blackice-icecap') and port_number and port_protocol:
+            is_tls = name == 'https' or service.get('@tunnel') == 'ssl'
+            scheme = 'https' if is_tls else 'http'
+            http_urls.append(f"{scheme}://{ip_addr}:{port_number}/")
+            if pdns_lookup:
+                http_urls.extend(self.expand_pdns_urls(ip_addr, scheme, port_number))
+
+        if banner and port_number:
+            clean_banner = banner.replace(chr(10), ' ').strip()
+            status_str = f"{status}:{port_protocol}:{port_number}:{clean_banner}"
+        elif port_number and service_name.strip():
+            status_str = f"{status}:{port_protocol}:{port_number}:{service_name}"
+        elif port_number:
+            status_str = f"{status}:{port_protocol}:{port_number}:"
+        else:
+            status_str = None
+        return status_str, http_urls
+
+    def parse_nmap_host(self, host, pdns_lookup):
+        """Parse one nmap host element; return (port_data_list, http_port_list)."""
+        if (host.get('status') or {}).get('@state') != 'up':
+            return [], []
+        ip_addrs = host.get('address', [])
+        if isinstance(ip_addrs, dict):
+            ip_addrs = [ip_addrs]
+        port_data, http_urls = [], []
+        for addr in ip_addrs:
+            if addr.get('@addrtype') == 'mac':
+                continue
+            ip_addr = addr.get('@addr')
+            ports = (host.get('ports') or {}).get('port')
+            if not ports:
+                continue
+            if isinstance(ports, dict):
+                ports = [ports]
+            for port in ports:
+                if not isinstance(port, dict):
+                    continue
+                status_str, urls = self.parse_nmap_port_entry(port, ip_addr, pdns_lookup)
+                if status_str:
+                    port_data.append(f"{ip_addr}:{status_str}")
+                http_urls.extend(urls)
+        return port_data, http_urls
+
     def parse_nmap_xml(self, nmap_results_xml_filename, pdns_lookup=False):
         """
         this parses nmap xml and gives a list
         of open ports with banners and a list of
         urls to screenshot that come back as HTTP/HTTPs
         """
-        with open(nmap_results_xml_filename, 'r') as f:
-            xml_data = f.read().strip()
-            json_data = xmltodict.parse(xml_data)
-        http_port_list = []
-        port_data_list = []
-        host_list = json_data.get('nmaprun').get('host')
-        if host_list:
-            if isinstance(host_list, dict):
-                host_list = [host_list]
-            for host in host_list:
-                if host.get('status').get('@state') == 'up':
-                    ip_addrs = host.get('address')
-                    if isinstance(ip_addrs, dict):
-                        ip_addrs = [ip_addrs]
-                    for ip_addr_dict in ip_addrs:
-                        # exclude mac's
-                        if ip_addr_dict.get('@addrtype') == 'mac':
-                            continue
-                        ip_addr = ip_addr_dict.get('@addr')
-                        port_status_list = []
-                        ports = host.get('ports')
-                        if ports:
-                            ports = ports.get('port')
-                            if ports:
-                                if isinstance(ports, dict):
-                                    ports = [ports]
-                                for port in ports:
-                                    if isinstance(port, dict):
-                                        banner = ''
-                                        port_number = ''
-                                        service_name = ''
-                                        port_protocol = ''
-                                        status = port.get('state')
-                                        if status:
-                                            status = status.get('@state')
-                                        if status == 'open':
-                                            port_number = port.get('@portid')
-                                            port_protocol = port.get(
-                                                '@protocol')
-                                        if status == 'closed':
-                                            port_number = port.get('@portid')
-                                            port_protocol = port.get(
-                                                '@protocol')
-                                        script = port.get('script')
-                                        if isinstance(script, dict):
-                                            if script.get('@id') == "banner":
-                                                banner = script.get('@output')
-                                        if isinstance(script, list):
-                                            script_list = script
-                                            for script in script_list:
-                                                if script.get(
-                                                        '@id') == "banner":
-                                                    banner = script.get(
-                                                        '@output')
-                                        service = port.get('service')
-                                        if service:
-                                            name = service.get('@name', '')
-                                            product = service.get(
-                                                '@product', '')
-                                            extra_info = service.get(
-                                                '@extrainfo', '')
-                                            service_name = f"{name} {product} {extra_info}".replace(
-                                                ":", " ")
-                                            if name in [
-                                                    "http", "https",
-                                                    "blackice-icecap"] and port_number and port_protocol:
-                                                is_tls = (
-                                                    name == "https" or
-                                                    service.get('@tunnel') == 'ssl'
-                                                )
-                                                scheme = 'https' if is_tls else 'http'
-                                                http_port_list.append(
-                                                    f"{scheme}://{ip_addr}:{port_number}/")
-                                                if pdns_lookup:
-                                                    pdns_record_list = self.voodoo_obj.get_pdns_list(
-                                                        ip_addr)
-                                                    if pdns_record_list:
-                                                        # if the list is longer than 30,
-                                                        # we cap it to the
-                                                        # first 30. Why 30? Why
-                                                        # not...
-                                                        if len(
-                                                                pdns_record_list) > 30:
-                                                            pdns_record_list = pdns_record_list[:30]
-                                                        for dns_name in pdns_record_list:
-                                                            http_port_list.append(
-                                                                f"{scheme}://{dns_name}:{port_number}/")
-                                        if banner and port_number:
-                                            banner = banner.replace(
-                                                "\n", " ").strip()
-                                            port_status_list.append(
-                                                f"{status}:{port_protocol}:{port_number}:{banner}")
-                                        elif port_number and service_name:
-                                            port_status_list.append(
-                                                f"{status}:{port_protocol}:{port_number}:{service_name}")
-                                        elif port_number:
-                                            port_status_list.append(
-                                                f"{status}:{port_protocol}:{port_number}:")
-                        if port_status_list:
-                            for port_status in port_status_list:
-                                port_data_list.append(
-                                    f"{ip_addr}:{port_status}")
+        with open(nmap_results_xml_filename, 'r', encoding="utf-8") as f:
+            json_data = xmltodict.parse(f.read().strip())
+        host_list = json_data.get('nmaprun', {}).get('host')
+        if not host_list:
+            return [], []
+        if isinstance(host_list, dict):
+            host_list = [host_list]
+        port_data_list, http_port_list = [], []
+        for host in host_list:
+            pd, hp = self.parse_nmap_host(host, pdns_lookup)
+            port_data_list.extend(pd)
+            http_port_list.extend(hp)
         return port_data_list, http_port_list
+
+    def run_tcp_nmap_scans(self, masscan_file, pdns_lookup, skip_nmap):
+        """Run nmap on TCP ports masscan did not fingerprint; return (port_list, http_list)."""
+        port_list, http_list = [], []
+        if skip_nmap:
+            return port_list, http_list
+        for nmap_cmd, nmap_output in self.nmap_banner_cmd_from_masscan(masscan_file):
+            xml_file = self.run_nmap_command(nmap_cmd, nmap_output)
+            if xml_file:
+                tcp_ports, tcp_http = self.parse_nmap_xml(xml_file, pdns_lookup)
+                port_list.extend(tcp_ports)
+                http_list.extend(tcp_http)
+        return port_list, http_list
+
+    def run_udp_scans(self, cidr_list, pdns_lookup, skip_nmap):
+        """Run masscan + optional nmap UDP scans; return combined port data list."""
+        masscan_udp_file = self.scan_top_100_udp_ports(cidr_list)
+        if not masscan_udp_file:
+            raise RuntimeError("masscan UDP scan failed.")
+        port_list = self.parse_masscan_udp_json(masscan_udp_file)
+        if skip_nmap:
+            return port_list
+        for nmap_cmd, nmap_output in self.nmap_udp_banner_cmd_from_masscan(masscan_udp_file):
+            xml_file = self.run_nmap_command(nmap_cmd, nmap_output)
+            if xml_file:
+                udp_ports, _ = self.parse_nmap_xml(xml_file, pdns_lookup)
+                port_list.extend(udp_ports)
+        return port_list
 
     def seance(
             self,
@@ -645,64 +608,20 @@ class PinCushionScan:
             skip_nmap=False):
         """to do the full scan to find all open ports, we do this."""
         if not os.path.isfile(cidr_list):
-            raise Exception(f"{cidr_list} file doesn't exist.")
+            raise FileNotFoundError(f"{cidr_list} file doesn't exist.")
         if top_tcp:
-            masscan_output_json_filename = self.top_100_tcp_massscan(cidr_list)
+            masscan_file = self.top_100_tcp_massscan(cidr_list)
         else:
-            masscan_output_json_filename = self.initial_massscan(cidr_list)
-        if not masscan_output_json_filename or not os.path.isfile(
-                masscan_output_json_filename):
-            raise Exception(
-                f"{masscan_output_json_filename} file doesn't exist.")
-        return_port_list = []
-        return_http_list = []
-        # TCP: include ports masscan already fingerprinted
-        masscan_tcp_port_list, masscan_tcp_http_list = self.parse_masscan_tcp_json(
-            masscan_output_json_filename, pdns_lookup)
-        if masscan_tcp_port_list:
-            return_port_list.extend(masscan_tcp_port_list)
-        if masscan_tcp_http_list:
-            return_http_list.extend(masscan_tcp_http_list)
-        # TCP: run nmap only on ports masscan did not fingerprint, one port at
-        # a time
-        if not skip_nmap:
-            for nmap_cmd, nmap_output in self.nmap_banner_cmd_from_masscan(
-                    masscan_output_json_filename):
-                nmap_results_xml_file = self.run_nmap_command(
-                    nmap_cmd, nmap_output)
-                if nmap_results_xml_file:
-                    tcp_port_data_list, tcp_http_port_list = self.parse_nmap_xml(
-                        nmap_results_xml_file, pdns_lookup)
-                    if tcp_port_data_list:
-                        return_port_list.extend(tcp_port_data_list)
-                    if tcp_http_port_list:
-                        return_http_list.extend(tcp_http_port_list)
+            masscan_file = self.initial_massscan(cidr_list)
+        if not masscan_file or not os.path.isfile(masscan_file):
+            raise RuntimeError(f"{masscan_file} masscan output file doesn't exist.")
+        return_port_list, return_http_list = self.parse_masscan_tcp_json(masscan_file, pdns_lookup)
+        tcp_ports, tcp_http = self.run_tcp_nmap_scans(masscan_file, pdns_lookup, skip_nmap)
+        return_port_list.extend(tcp_ports)
+        return_http_list.extend(tcp_http)
         if udp_scan:
-            masscan_udp_json_file = self.scan_top_100_udp_ports(cidr_list)
-            if not masscan_udp_json_file:
-                raise Exception("masscan udp scan failed.")
-            # UDP: include ports masscan already fingerprinted
-            udp_masscan_port_list = self.parse_masscan_udp_json(
-                masscan_udp_json_file)
-            if udp_masscan_port_list:
-                return_port_list.extend(udp_masscan_port_list)
-            # UDP: run nmap only on ports masscan did not fingerprint, one port
-            # at a time
-            if not skip_nmap:
-                for nmap_udp_cmd, nmap_udp_output in self.nmap_udp_banner_cmd_from_masscan(
-                        masscan_udp_json_file):
-                    nmap_udp_xml_file = self.run_nmap_command(
-                        nmap_udp_cmd, nmap_udp_output)
-                    if nmap_udp_xml_file:
-                        udp_nmap_port_list, _ = self.parse_nmap_xml(
-                            nmap_udp_xml_file, pdns_lookup)
-                        if udp_nmap_port_list:
-                            return_port_list.extend(udp_nmap_port_list)
-        if return_port_list:
-            return_port_list = list(set(return_port_list))
-        if return_http_list:
-            return_http_list = list(set(return_http_list))
-        return return_port_list, return_http_list
+            return_port_list.extend(self.run_udp_scans(cidr_list, pdns_lookup, skip_nmap))
+        return list(set(return_port_list)), list(set(return_http_list))
 
     def save_report(
             self,
@@ -711,7 +630,7 @@ class PinCushionScan:
             pdns_lookup=False,
             top_tcp=False,
             skip_nmap=False):
-        """Run a full scan and save port and URL results to CSV files; returns file paths and data."""
+        """Run a full scan and save port and URL results to CSV files."""
         return_port_list, return_http_list = self.seance(
             cidr_list, udp_scan, pdns_lookup, top_tcp, skip_nmap)
         csv_columns = [
@@ -767,7 +686,7 @@ class PinCushionScan:
             self.base_dir, f"nmap_rtsp_{datetime.datetime.now().isoformat()}.xml")
         nmap_input_filename = os.path.join(
             self.base_dir, f"rtsp_nmap_ip_list_{datetime.datetime.now().isoformat()}.txt")
-        with open(nmap_input_filename, 'w') as f:
+        with open(nmap_input_filename, 'w', encoding="utf-8") as f:
             f.write("\n".join(ip_list))
         nmap_cmd_str = (
             f"{self.nmap_bin} -e {self.interface_name} -p554 --script=rtsp-url-brute"
@@ -779,21 +698,10 @@ class PinCushionScan:
 
     def parse_nmap_output_for_rtsp_urls(self, nmap_xml_output):
         """Parse nmap XML output and return a list of discovered RTSP URLs."""
+        root = ET.parse(nmap_xml_output).getroot()
         output_list = []
-        tree = ET.parse(nmap_xml_output)
-        root = tree.getroot()
-        for child in root:
-            if child.tag == "host":
-                for cc in child:
-                    if cc.tag == "ports":
-                        for port in cc:
-                            for pelm in port:
-                                if pelm.tag == "script":
-                                    for scriptelm in pelm:
-                                        if scriptelm.tag == "table" and scriptelm.attrib.get(
-                                                'key') == "discovered":
-                                            for elm in scriptelm:
-                                                output_list.append(elm.text)
+        for table in root.findall(".//host/ports/port/script/table[@key='discovered']"):
+            output_list.extend(elm.text for elm in table if elm.text)
         return output_list
 
     def get_screenshot(self, http_url):
@@ -810,7 +718,7 @@ class PinCushionScan:
 
         if onion_urls:
             result = subprocess.run(
-                ["systemctl", "is-active", "tor"], capture_output=True, text=True
+                ["systemctl", "is-active", "tor"], capture_output=True, text=True, check=False
             )
             if result.stdout.strip() != "active":
                 raise RuntimeError(
@@ -831,7 +739,7 @@ class PinCushionScan:
             f"eyewitness_{datetime.datetime.now().strftime('%H%M%S%f')}"
         )
         url_file = out_dir + "_urls.txt"
-        with open(url_file, "w") as fh:
+        with open(url_file, "w", encoding="utf-8") as fh:
             fh.write("\n".join(urls) + "\n")
         cmd = [
             self.eyewitness_bin,
@@ -889,7 +797,7 @@ class PinCushionScan:
     def load_requests_csv(csv_path: Path) -> dict:
         """Parse EyeWitness Requests.csv; return mapping of filename -> list of scanned URLs."""
         screenshot_to_domains = defaultdict(list)
-        with csv_path.open(newline="") as f:
+        with csv_path.open(newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f):
                 screenshot = row.get("Screenshot Path", "").strip()
                 domain = row.get("Domain", "").strip()
@@ -989,7 +897,9 @@ class PinCushionScan:
                 clusters[label].append(name)
 
             report_path = Path(out_dir) / "cluster_report.html"
-            self.write_cluster_html_report(report_path, screens_path, clusters, eps, screenshot_to_domains)
+            self.write_cluster_html_report(
+                report_path, screens_path, clusters, eps, screenshot_to_domains
+            )
             print(f"[cluster] Report written to {report_path}")
         except Exception as e:
             print(f"[cluster] Skipped: {e}", file=sys.stderr)
@@ -1000,7 +910,7 @@ class PinCushionScan:
         cmd_list = (
             f"{self.ffmpeg_bin} -y -i {rtsp_url} -f mpegts -frames:v 2 {output_filepath}"
         ).split()
-        completed_process_obj = subprocess.run(cmd_list)
+        completed_process_obj = subprocess.run(cmd_list, check=False)
         if completed_process_obj.returncode == 0:
             return output_filepath
         return ''
@@ -1011,7 +921,7 @@ class PinCushionScan:
         cmd_list = (
             f"{self.ffmpeg_bin} -y -i {rtsp_url} -frames:v 2 {output_filepath}"
         ).split()
-        completed_process_obj = subprocess.run(cmd_list)
+        completed_process_obj = subprocess.run(cmd_list, check=False)
         if completed_process_obj.returncode == 0:
             return output_filepath
         return ''
@@ -1021,7 +931,7 @@ class PinCushionScan:
         filename = re.sub('[^A-Za-z0-9]+', '_', domain)
         random_filename = os.path.join(self.base_dir, f"{filename}.xml")
         cmd_list = f"{self.sslscan_bin} --xml={random_filename} {domain}".split()
-        completed_process_obj = subprocess.run(cmd_list)
+        completed_process_obj = subprocess.run(cmd_list, check=False)
         if completed_process_obj.returncode == 0:
             return random_filename
         return ''
@@ -1029,7 +939,7 @@ class PinCushionScan:
     def convert_xml_to_json(self, input_file):
         """Parse an XML file and return its content as a dictionary."""
         try:
-            with open(input_file, 'r') as f:
+            with open(input_file, 'r', encoding="utf-8") as f:
                 xml_data = f.read().strip()
                 return xmltodict.parse(xml_data)
         except Exception as e:
@@ -1061,9 +971,11 @@ class PinCushionScan:
                 cipher_list = ssl_test_results.get('cipher')
                 if cipher_list:
                     bad_ciphers_list = [
-                        d for d in cipher_list if isinstance(d, dict) and (
-                            d.get('@strength') != "strong" and d.get('@strength') != "acceptable") or (
-                            d.get("@sslversion") != "TLSv1.2" and d.get("@sslversion") != "TLSv1.3")]
+                        d for d in cipher_list
+                        if (isinstance(d, dict) and
+                            d.get('@strength') not in ("strong", "acceptable"))
+                        or d.get("@sslversion") not in ("TLSv1.2", "TLSv1.3")
+                    ]
                     if bad_ciphers_list:
                         bad_ciphers_list = [
                             f"{domain}:{d.get('@sslversion')}:{d.get('@cipher')}"
@@ -1155,7 +1067,7 @@ class PinCushionScan:
         if return_list:
             internetdb_filename = os.path.join(
                 self.base_dir, f"internetdb_{datetime.datetime.now().isoformat()}.json")
-            with open(internetdb_filename, "w") as f:
+            with open(internetdb_filename, "w", encoding="utf-8") as f:
                 f.write(json.dumps(return_list))
             internetdb_table = self.internetdb_report_table(return_list)
         return return_list, internetdb_filename, internetdb_table
@@ -1164,7 +1076,7 @@ class PinCushionScan:
         """Run recon-ng WHOIS PoC module for a domain and save output to JSON; returns file path."""
         output_recon_json_filename = os.path.join(self.base_dir, f"{domain}.json")
         recon_resource_filename = os.path.join(self.base_dir, f"{domain}.rc")
-        with open(recon_resource_filename, "w") as f:
+        with open(recon_resource_filename, "w", encoding="utf-8") as f:
             f.write(f"""workspaces remove {domain}
 workspaces create {domain}
 workspaces load {domain}
@@ -1210,7 +1122,7 @@ exit
         whois_poc_table = ""
         recon_filename = self.run_recon(domain_name)
         if recon_filename:
-            with open(recon_filename, "r") as f:
+            with open(recon_filename, "r", encoding="utf-8") as f:
                 return_list = json.load(f)
             whois_poc_table = self.whois_poc_report_table(return_list)
             whois_poc_filename = recon_filename
@@ -1224,6 +1136,65 @@ exit
     def print_search_report(self, search_term, short):
         """Generate and return an ASCII results table for a search term."""
         return self.voodoo_obj.ascii_results_table(search_term, short)
+
+    def build_json_report(self, *, open_ports_list, http_url_list, tls_ciphers,
+                          cert_issues, screenshot_files, internetdb_results):
+        """Build a JSON scan report, write it to disk, and return the filename."""
+        report = {}
+        if open_ports_list:
+            ports_dict = {}
+            for row in open_ports_list:
+                parts = row.split(":", 4)
+                if len(parts) < 4:
+                    continue
+                ip, proto, port = parts[0], parts[2], parts[3]
+                banner = parts[4].strip() if len(parts) > 4 else ""
+                port_key = f"{proto}/{port}"
+                ports_dict.setdefault(ip, {}).setdefault(port_key, [])
+                if banner:
+                    ports_dict[ip][port_key].append(banner)
+            report["Ports Found"] = ports_dict
+        if http_url_list:
+            report["URLs Found"] = http_url_list
+        if tls_ciphers:
+            report["SSL/TLS/Cipher Issues"] = tls_ciphers
+        if cert_issues:
+            report["Certificate Issues"] = cert_issues
+        if screenshot_files:
+            screenshots = []
+            for path in screenshot_files:
+                with open(path, "rb") as fh:
+                    enc = base64.b64encode(fh.read()).decode()
+                screenshots.append({os.path.basename(path): f"data:image/png;base64, {enc}"})
+            report["Site Screenshots"] = screenshots
+        if internetdb_results:
+            report["InternetDB Results"] = internetdb_results
+        if not report:
+            return None
+        filename = os.path.join(
+            self.base_dir, f"json_report_{datetime.datetime.now().isoformat()}.json"
+        )
+        with open(filename, "w", encoding="utf-8") as f:
+            json.dump(report, f, indent=4, ensure_ascii=True)
+        return filename
+
+    def format_scan_tables(self, open_ports_list, http_url_list, tls_ciphers,
+                           cert_issues, internetdb_table):
+        """Build and return ASCII summary tables from scan results."""
+        results = ""
+        if open_ports_list:
+            results += self.voodoo_obj.generate_ascii_table("Ports", "\n".join(open_ports_list))
+        if http_url_list:
+            results += self.voodoo_obj.generate_ascii_table("URLs", "\n".join(http_url_list))
+        if tls_ciphers:
+            results += self.voodoo_obj.generate_ascii_table(
+                "SSL/TLS Cipher Issues", "\n".join(tls_ciphers))
+        if cert_issues:
+            results += self.voodoo_obj.generate_ascii_table(
+                "Certificate Issues", "\n".join(cert_issues))
+        if internetdb_table:
+            results += self.voodoo_obj.generate_ascii_table("InternetDB", internetdb_table)
+        return results
 
     def print_scan_report(
             self,
@@ -1244,19 +1215,16 @@ exit
             open_ports_list,
             http_url_list
         ) = self.save_report(cidr_list, udp, pdns, top_tcp, skip_nmap)
-        screenshots_file_list = []
-        tls_cipher_results_list = []
-        certs_results_list = []
+        screenshots_file_list, tls_cipher_results_list, certs_results_list = [], [], []
         if urls and http_url_list:
             screenshots_file_list = self.run_screenshot_list(http_url_list)
             if tls:
-                tls_url_list = [u for u in http_url_list if u.startswith('https://')]
                 tls_cipher_results_list, certs_results_list, _, _ = self.run_sslscan_list(
-                    tls_url_list)
+                    [u for u in http_url_list if u.startswith('https://')])
         internetdb_table = None
         internetdb_results = []
         if internetdb:
-            with open(cidr_list, "r") as f:
+            with open(cidr_list, "r", encoding="utf-8") as f:
                 ip_list = f.read().splitlines()
             internetdb_results, internetdb_filename, internetdb_table = self.mass_internetdb_lookup(
                 ip_list)
@@ -1266,64 +1234,21 @@ exit
             filepath_list.append(attack_surface_ports_filename)
         if attack_surface_url_filename:
             filepath_list.append(attack_surface_url_filename)
-        if screenshots_file_list:
-            filepath_list.extend(screenshots_file_list)
+        filepath_list.extend(screenshots_file_list)
         results = self.voodoo_obj.generate_ascii_table("File Paths", "\n".join(filepath_list))
-        if open_ports_list:
-            results += self.voodoo_obj.generate_ascii_table("Ports", "\n".join(open_ports_list))
-        if http_url_list:
-            results += self.voodoo_obj.generate_ascii_table("URLs", "\n".join(http_url_list))
-        if tls_cipher_results_list:
-            results += self.voodoo_obj.generate_ascii_table(
-                "SSL/TLS Cipher Issues", "\n".join(tls_cipher_results_list))
-        if certs_results_list:
-            results += self.voodoo_obj.generate_ascii_table(
-                "Certificate Issues", "\n".join(certs_results_list))
-        if internetdb_table:
-            results += self.voodoo_obj.generate_ascii_table("InternetDB", internetdb_table)
+        results += self.format_scan_tables(
+            open_ports_list, http_url_list, tls_cipher_results_list,
+            certs_results_list, internetdb_table)
         zipped_results = self.zip_folder(self.base_dir)
         if json_output:
-            tmp_dict = {}
-            if open_ports_list:
-                ports_dict = {}
-                for port_row in open_ports_list:
-                    parts = port_row.split(":", 4)
-                    if len(parts) < 4:
-                        continue
-                    ip = parts[0]
-                    proto = parts[2]
-                    port = parts[3]
-                    banner = parts[4].strip() if len(parts) > 4 else ""
-                    port_key = f"{proto}/{port}"
-                    ports_dict.setdefault(ip, {}).setdefault(port_key, [])
-                    if banner:
-                        ports_dict[ip][port_key].append(banner)
-                tmp_dict["Ports Found"] = ports_dict
-            if http_url_list:
-                tmp_dict["URLs Found"] = http_url_list
-            if tls_cipher_results_list:
-                tmp_dict["SSL/TLS/Cipher Issues"] = tls_cipher_results_list
-            if certs_results_list:
-                tmp_dict["Certificate Issues"] = certs_results_list
-            if screenshots_file_list:
-                tmp_dict["Site Screenshots"] = []
-                for screenshot_file in screenshots_file_list:
-                    with open(screenshot_file, "rb") as image_file:
-                        encoded_string = base64.b64encode(image_file.read())
-                        tmp_dict["Site Screenshots"].append({
-                            os.path.basename(screenshot_file): (
-                                f"data:image/png;base64, {encoded_string.decode()}"
-                            )
-                        })
-            if internetdb_results:
-                tmp_dict["InternetDB Results"] = internetdb_results
-            if tmp_dict:
-                json_report_filename = os.path.join(
-                    self.base_dir,
-                    f"json_report_{datetime.datetime.now().isoformat()}.json"
-                )
-                with open(json_report_filename, "w") as json_f:
-                    json.dump(tmp_dict, json_f, indent=4, ensure_ascii=True)
+            self.build_json_report(
+                open_ports_list=open_ports_list,
+                http_url_list=http_url_list,
+                tls_ciphers=tls_cipher_results_list,
+                cert_issues=certs_results_list,
+                screenshot_files=screenshots_file_list,
+                internetdb_results=internetdb_results,
+            )
         return results, zipped_results
 
     def screenshot_urls(self, urls_filename):
@@ -1339,7 +1264,7 @@ exit
         return self.run_screenshot_list(urls_with_http)
 
     def print_sslscan_report(self, domains_filename):
-        """Run sslscan on domains from a file and return an ASCII table of cipher and cert issues."""
+        """Run sslscan on domains from a file; return an ASCII table of findings."""
         with open(domains_filename, "r", encoding="utf-8") as f:
             http_url_list = f.read().splitlines()
         tls_cipher_results_list, certs_results_list, _, _ = self.run_sslscan_list(http_url_list)
@@ -1377,8 +1302,8 @@ exit
         return self.voodoo_obj.get_dns_asn(dns_filename)
 
     def mass_internetdblookup(self, idb_filename):
-        """Read CIDRs from a file and run InternetDB lookups; returns results, filename, and table."""
-        with open(idb_filename, "r") as f:
+        """Read CIDRs from a file and run InternetDB lookups."""
+        with open(idb_filename, "r", encoding="utf-8") as f:
             cidr_list = f.read().splitlines()
         internetdb_results, internetdb_filename, internetdb_table = self.mass_internetdb_lookup(
             cidr_list)
