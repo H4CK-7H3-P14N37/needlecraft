@@ -2,8 +2,8 @@
 import os
 import argparse
 import datetime
-from ..api_classes.doc_gen_api import OSSReportGen
-from ..api_classes.voodoo import Voodoo
+from .api_classes.doc_gen_api import OSSReportGen
+from .api_classes.voodoo import Voodoo
 
 CONTACT_STR_LIST = [
     "Leon Denard\nRed Team Lead\nldenard@redteam-test.com"
@@ -46,46 +46,32 @@ def print_reportgen(kwargs):
     return report_filename
 
 
-if __name__ == "__main__":
-    # top-level parser
+def main():
     parser = argparse.ArgumentParser(prog='Needlecraft Salvare')
     subparsers = parser.add_subparsers(help='sub-command help')
 
-    # search subcommands
-    parser_search = subparsers.add_parser('genreport', help='genreport help')
-    parser_search.add_argument(
-        'attack_surface_ports_file',
-        help='input file with ports found')
-    parser_search.add_argument(
-        'attack_surface_ciphers_file',
-        help='input file with ciphers found')
-    parser_search.add_argument(
-        'attack_surface_certs_file',
-        help='input file with certs found')
-    parser_search.add_argument(
-        'attack_surface_screenshots_folder',
-        help='input folder path with pngs')
-    parser_search.add_argument(
-        'company_name', 
-        help='friendly name of the company the report is for')
-    parser_search.add_argument(
-        'scope_filename',
-        help='filename/path to the scope list')
-    
+    parser_genreport = subparsers.add_parser('genreport', help='genreport help')
+    parser_genreport.add_argument('attack_surface_ports_file', help='input file with ports found')
+    parser_genreport.add_argument('attack_surface_ciphers_file', help='input file with ciphers found')
+    parser_genreport.add_argument('attack_surface_certs_file', help='input file with certs found')
+    parser_genreport.add_argument('attack_surface_screenshots_folder', help='input folder path with pngs')
+    parser_genreport.add_argument('company_name', help='friendly name of the company the report is for')
+    parser_genreport.add_argument('scope_filename', help='filename/path to the scope list')
 
-    # arguments
     args = parser.parse_args()
     args_dict = args.__dict__
-    # Left for debugging later
-    # print(args_dict)
 
-    # catch helps
     if args_dict.get('attack_surface_ports_file') == "help" or not args_dict:
         parser.print_help()
 
-    if args_dict.get('attack_surface_ports_file') and args_dict.get('attack_surface_ciphers_file') and args_dict.get(
-            'attack_surface_certs_file') and args_dict.get('attack_surface_screenshots_folder'):
+    if (args_dict.get('attack_surface_ports_file')
+            and args_dict.get('attack_surface_ciphers_file')
+            and args_dict.get('attack_surface_certs_file')
+            and args_dict.get('attack_surface_screenshots_folder')):
         print_reportgen(args_dict)
     else:
         parser.print_help()
 
+
+if __name__ == "__main__":
+    main()
