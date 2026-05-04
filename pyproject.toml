@@ -20,6 +20,11 @@ dependencies = [
     "XlsxWriter",
     "xmltodict",
     "python-docx",
+    "Pillow",
+    "imagehash",
+    "scikit-learn",
+    "numpy",
+    "jinja2",
 ]
 
 [project.scripts]
@@ -32,3 +37,4 @@ include = ["needlecraft*"]
 
 [tool.setuptools.package-data]
 "needlecraft.config" = ["torrc"]
+"needlecraft.templates" = ["*.html"]

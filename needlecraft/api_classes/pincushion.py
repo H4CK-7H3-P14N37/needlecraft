@@ -15,9 +15,16 @@ if sys.version_info < (3, 13):
     raise RuntimeError(
         f"Python 3.13 or greater is required (running {sys.version_info.major}.{sys.version_info.minor})"
     )
+from pathlib import Path
+from collections import defaultdict
 from time import sleep
 import xml.etree.ElementTree as ET
 from itertools import groupby, count
+import numpy as np
+import jinja2
+from PIL import Image
+import imagehash
+from sklearn.cluster import DBSCAN
 from .voodoo import Voodoo
 from .mail_api import MailAPI
 
@@ -811,47 +818,181 @@ class PinCushionScan:
                 )
 
         png_paths = []
-
-        def _run_batch(urls, use_proxy):
-            """Run EyeWitness on a batch of URLs and return paths to captured PNG files."""
-            out_dir = os.path.join(
-                self.base_dir,
-                f"eyewitness_{datetime.datetime.now().strftime('%H%M%S%f')}"
-            )
-            url_file = out_dir + "_urls.txt"
-            with open(url_file, "w") as fh:
-                fh.write("\n".join(urls) + "\n")
-            cmd = [
-                self.eyewitness_bin,
-                "--web",
-                "-f", url_file,
-                "--no-prompt",
-                "-d", out_dir,
-                "--threads", "5",
-            ]
-            if use_proxy:
-                cmd += [
-                    "--proxy-ip", self.proxy_ip,
-                    "--proxy-port", self.proxy_port,
-                    "--proxy-type", "socks5",
-                ]
-            subprocess.run(cmd, check=False)
-            os.remove(url_file)
-            screens_dir = os.path.join(out_dir, "screens")
-            if os.path.isdir(screens_dir):
-                return [
-                    os.path.join(screens_dir, f)
-                    for f in os.listdir(screens_dir)
-                    if f.lower().endswith(".png")
-                ]
-            return []
-
         if clear_urls:
-            png_paths.extend(_run_batch(clear_urls, use_proxy=False))
+            png_paths.extend(self.run_eyewitness_batch(clear_urls, use_proxy=False))
         if onion_urls:
-            png_paths.extend(_run_batch(onion_urls, use_proxy=True))
-
+            png_paths.extend(self.run_eyewitness_batch(onion_urls, use_proxy=True))
         return png_paths
+
+    def run_eyewitness_batch(self, urls, use_proxy=False):
+        """Run EyeWitness on a batch of URLs, cluster results, and return PNG paths."""
+        out_dir = os.path.join(
+            self.base_dir,
+            f"eyewitness_{datetime.datetime.now().strftime('%H%M%S%f')}"
+        )
+        url_file = out_dir + "_urls.txt"
+        with open(url_file, "w") as fh:
+            fh.write("\n".join(urls) + "\n")
+        cmd = [
+            self.eyewitness_bin,
+            "--web",
+            "-f", url_file,
+            "--no-prompt",
+            "-d", out_dir,
+            "--threads", "5",
+        ]
+        if use_proxy:
+            cmd += [
+                "--proxy-ip", self.proxy_ip,
+                "--proxy-port", self.proxy_port,
+                "--proxy-type", "socks5",
+            ]
+        subprocess.run(cmd, check=False)
+        os.remove(url_file)
+        screens_dir = os.path.join(out_dir, "screens")
+        if not os.path.isdir(screens_dir):
+            return []
+        png_files = [
+            os.path.join(screens_dir, f)
+            for f in os.listdir(screens_dir)
+            if f.lower().endswith(".png")
+        ]
+        self.cluster_screenshots(out_dir, screens_dir)
+        return png_files
+
+    @staticmethod
+    def load_hashes(screens_dir: Path, hash_size: int = 16):
+        """Load perceptual hashes for all images in screens_dir; return (names, vectors)."""
+        exts = {".png", ".jpg", ".jpeg", ".webp"}
+        files = sorted(f for f in screens_dir.iterdir() if f.suffix.lower() in exts)
+        names, vectors = [], []
+        for f in files:
+            try:
+                img = Image.open(f).convert("RGB")
+                h = imagehash.phash(img, hash_size=hash_size)
+                names.append(f.name)
+                vectors.append(h.hash.flatten().astype(np.float32))
+            except Exception as e:
+                print(f"  skipping {f.name}: {e}", file=sys.stderr)
+        return names, np.array(vectors)
+
+    @staticmethod
+    def hamming_distance_matrix(vectors: np.ndarray) -> np.ndarray:
+        """Compute pairwise XOR-based Hamming distance matrix from hash vectors."""
+        n = len(vectors)
+        dist = np.zeros((n, n), dtype=np.float32)
+        for i in range(n):
+            dist[i] = (vectors[i] != vectors).sum(axis=1)
+        return dist
+
+    @staticmethod
+    def load_requests_csv(csv_path: Path) -> dict:
+        """Parse EyeWitness Requests.csv; return mapping of filename -> list of scanned URLs."""
+        screenshot_to_domains = defaultdict(list)
+        with csv_path.open(newline="") as f:
+            for row in csv.DictReader(f):
+                screenshot = row.get("Screenshot Path", "").strip()
+                domain = row.get("Domain", "").strip()
+                protocol = row.get("Protocol", "").strip()
+                port = row.get("Port", "").strip()
+                if screenshot and domain:
+                    url = f"{protocol}://{domain}:{port}/" if protocol and port else domain
+                    screenshot_to_domains[Path(screenshot).name].append(url)
+        return dict(screenshot_to_domains)
+
+    @staticmethod
+    def write_cluster_html_report(
+        output_path: Path,
+        screens_dir: Path,
+        clusters: dict,
+        eps: int,
+        screenshot_to_domains: dict = None,
+    ) -> None:
+        """Render and write the DBSCAN cluster HTML report to output_path via Jinja2 template."""
+        generated = datetime.datetime.now().strftime("%Y/%m/%d at %H:%M:%S")
+        n_unique = sum(len(v) for v in clusters.values())
+        total_hosts = (
+            sum(
+                len(screenshot_to_domains.get(name, [name]))
+                for members in clusters.values()
+                for name in members
+            )
+            if screenshot_to_domains else n_unique
+        )
+        sorted_labels = sorted(clusters, key=lambda lbl: -len(clusters[lbl]))
+        report_dir = output_path.resolve().parent
+        screens_abs = screens_dir.resolve()
+
+        cluster_data = []
+        for rank, label in enumerate(sorted_labels, 1):
+            members = clusters[label]
+            all_hosts = []
+            for name in members:
+                if screenshot_to_domains:
+                    all_hosts.extend(screenshot_to_domains.get(name, [name]))
+                else:
+                    all_hosts.append(name)
+            thumbs = [
+                {
+                    "img_path": str(Path(os.path.relpath(screens_abs / name, report_dir))),
+                    "name": name,
+                    "hosts": screenshot_to_domains.get(name, []) if screenshot_to_domains else [],
+                }
+                for name in members
+            ]
+            cluster_data.append({
+                "rank": rank,
+                "label": label,
+                "host_count": len(all_hosts),
+                "thumbs": thumbs,
+            })
+
+        template_src = (
+            importlib.resources.files("needlecraft.templates")
+            .joinpath("cluster_report.html")
+            .read_text(encoding="utf-8")
+        )
+        html = jinja2.Template(template_src).render(
+            generated=generated,
+            total_hosts=total_hosts,
+            n_unique=n_unique,
+            n_clusters=len(clusters),
+            eps=eps,
+            clusters=cluster_data,
+        )
+        output_path.write_text(html, encoding="utf-8")
+
+    def cluster_screenshots(self, out_dir, screens_dir, eps=15, hash_size=16):
+        """Run perceptual-hash DBSCAN clustering on a screens/ dir and write cluster_report.html."""
+        screens_path = Path(screens_dir)
+        requests_csv = Path(out_dir) / "Requests.csv"
+
+        try:
+            screenshot_to_domains = None
+            if requests_csv.is_file():
+                screenshot_to_domains = self.load_requests_csv(requests_csv)
+
+            names, vectors = self.load_hashes(screens_path, hash_size=hash_size)
+            if not names:
+                return
+
+            if len(names) > 1:
+                dist_matrix = self.hamming_distance_matrix(vectors)
+                labels = DBSCAN(
+                    eps=eps, min_samples=1, metric="precomputed"
+                ).fit_predict(dist_matrix)
+            else:
+                labels = [0]
+
+            clusters = defaultdict(list)
+            for name, label in zip(names, labels):
+                clusters[label].append(name)
+
+            report_path = Path(out_dir) / "cluster_report.html"
+            self.write_cluster_html_report(report_path, screens_path, clusters, eps, screenshot_to_domains)
+            print(f"[cluster] Report written to {report_path}")
+        except Exception as e:
+            print(f"[cluster] Skipped: {e}", file=sys.stderr)
 
     def get_rtsp_tcp_screenshot(self, rtsp_url):
         """Capture a frame from an RTSP stream over TCP using ffmpeg; returns output file path."""

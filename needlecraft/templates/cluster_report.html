@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/bootstrap/3.3.7/css/bootstrap.min.css">
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script src="https://maxcdn.bootstrapcdn.com/bootstrap/3.3.7/js/bootstrap.min.js"></script>
+  <title>Cluster Report</title>
+  <style>
+    body { padding: 20px; }
+    h1 { margin-bottom: 4px; }
+    .meta { color: #666; margin-bottom: 20px; font-size: 13px; }
+    .cluster-block { border: 1px solid #ddd; border-radius: 4px; margin-bottom: 16px; overflow: hidden; }
+    .cluster-header { background: #f5f5f5; border-bottom: 1px solid #ddd; padding: 8px 14px; font-size: 15px; font-weight: bold; }
+    .cluster-rank { color: #aaa; font-weight: normal; margin-right: 6px; }
+    .thumb-row { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; background: #fff; align-items: flex-start; }
+    .thumb-wrap { text-align: center; max-width: 240px; }
+    .thumb-hidden { display: none; }
+    .thumb-img { border: 1px solid #ccc; border-radius: 3px; display: block; }
+    .thumb-label { font-size: 11px; color: #666; margin-top: 4px; word-break: break-all; }
+    .host-toggle { display: inline-block; font-size: 11px; margin-top: 4px; cursor: pointer; }
+    .host-list { text-align: left; font-size: 11px; color: #444; margin: 2px 0 0 0; padding-left: 16px; max-width: 240px; word-break: break-all; }
+    .show-more-wrap { padding: 4px 12px 8px; background: #fff; }
+    .show-more-btn { font-size: 12px; cursor: pointer; }
+    .badge { background-color: #5bc0de; }
+  </style>
+  <script>
+    function toggleThumbs(btn, clusterId) {
+      var block = document.getElementById(clusterId);
+      var hidden = block.querySelectorAll('.thumb-hidden');
+      if (hidden.length > 0) {
+        hidden.forEach(function(el) { el.classList.remove('thumb-hidden'); });
+        btn.innerHTML = '&#9650; Show fewer screenshots';
+      } else {
+        var thumbs = block.querySelectorAll('.thumb-wrap');
+        thumbs.forEach(function(el, i) { if (i >= 5) el.classList.add('thumb-hidden'); });
+        btn.innerHTML = '&#9660; Show all ' + thumbs.length + ' screenshots';
+      }
+    }
+  </script>
+</head>
+<body>
+  <h1>Screenshot Cluster Report</h1>
+  <div class="meta">
+    Generated on {{ generated }} &mdash;
+    {{ total_hosts }} hosts &mdash;
+    {{ n_unique }} unique screenshots &mdash;
+    {{ n_clusters }} clusters &mdash;
+    eps={{ eps }}
+  </div>
+
+  {% for cluster in clusters %}
+  <div class="cluster-block" id="cluster-{{ cluster.label }}">
+    <div class="cluster-header">
+      <span class="cluster-rank">#{{ cluster.rank }}</span>
+      {% if cluster.host_count == 1 %}
+        Unique &nbsp;<span class="badge">{{ cluster.host_count }}</span>
+      {% else %}
+        Cluster {{ cluster.label }} &nbsp;<span class="badge">{{ cluster.host_count }}</span>
+      {% endif %}
+    </div>
+    <div class="thumb-row">
+      {% for thumb in cluster.thumbs %}
+      <div class="thumb-wrap{% if loop.index0 >= 5 %} thumb-hidden{% endif %}">
+        <a href="{{ thumb.img_path }}" target="_blank">
+          <img src="{{ thumb.img_path }}" height="200" class="thumb-img">
+        </a>
+        <div class="thumb-label">{{ thumb.name }}</div>
+        {% if thumb.hosts %}
+        <a class="host-toggle" data-toggle="collapse"
+           href="#hosts-{{ cluster.label }}-{{ loop.index0 }}">
+          {{ thumb.hosts | length }} host{{ 's' if thumb.hosts | length != 1 else '' }} &#9660;
+        </a>
+        <div id="hosts-{{ cluster.label }}-{{ loop.index0 }}" class="collapse">
+          <ul class="host-list">
+            {% for host in thumb.hosts | sort %}
+            <li>{{ host }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% if cluster.thumbs | length > 5 %}
+    <div class="show-more-wrap">
+      <a class="show-more-btn"
+         onclick="toggleThumbs(this, 'cluster-{{ cluster.label }}')">
+        &#9660; Show all {{ cluster.thumbs | length }} screenshots
+      </a>
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+</body>
+</html>
