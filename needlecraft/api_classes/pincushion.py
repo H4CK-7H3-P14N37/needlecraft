@@ -748,6 +748,9 @@ class PinCushionScan:
             "--no-prompt",
             "-d", out_dir,
             "--threads", "5",
+            "--max-retries", "3",
+            "--timeout", "30",
+            "--resolve"
         ]
         if use_proxy:
             cmd += [
@@ -755,7 +758,14 @@ class PinCushionScan:
                 "--proxy-port", self.proxy_port,
                 "--proxy-type", "socks5",
             ]
-        subprocess.run(cmd, check=False)
+        env = os.environ.copy()
+        venv = env.pop("VIRTUAL_ENV", None)
+        if venv:
+            env["PATH"] = os.pathsep.join(
+                p for p in env["PATH"].split(os.pathsep)
+                if not p.startswith(venv)
+            )
+        subprocess.run(cmd, check=False, env=env)
         os.remove(url_file)
         screens_dir = os.path.join(out_dir, "screens")
         if not os.path.isdir(screens_dir):
