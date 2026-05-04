@@ -749,8 +749,12 @@ class PinCushionScan:
             "-d", out_dir,
             "--threads", "5",
             "--max-retries", "3",
-            "--timeout", "30",
-            "--resolve"
+            "--timeout", "10",
+            "--delay", "10",
+            "--results", "1000",
+            "--user-agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/"
         ]
         if use_proxy:
             cmd += [
