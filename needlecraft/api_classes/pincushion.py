@@ -538,6 +538,17 @@ class PinCushionScan:
             return next((s.get('@output', '') for s in script if s.get('@id') == 'banner'), '')
         return ''
 
+    @staticmethod
+    def get_ssh_auth_output(script):
+        """Extract ssh-auth-methods script output from an nmap script element (dict or list)."""
+        if isinstance(script, dict):
+            return script.get('@output', '') if script.get('@id') == 'ssh-auth-methods' else ''
+        if isinstance(script, list):
+            return next(
+                (s.get('@output', '') for s in script if s.get('@id') == 'ssh-auth-methods'), ''
+            )
+        return ''
+
     def expand_pdns_urls(self, ip_addr, scheme, port_number):
         """Return additional scheme://name:port/ URLs from passive DNS for ip_addr, capped at 30."""
         records = self.voodoo_obj.get_pdns_list(ip_addr)
@@ -552,7 +563,10 @@ class PinCushionScan:
         port_number = port.get('@portid') if status in ('open', 'closed') else None
         port_protocol = port.get('@protocol') if status in ('open', 'closed') else None
 
-        banner = self.get_banner_from_scripts(port.get('script'))
+        script_elem = port.get('script')
+        banner = self.get_banner_from_scripts(script_elem)
+        ssh_auth = self.get_ssh_auth_output(script_elem)
+        combined_banner = ' | '.join(filter(None, [banner, ssh_auth]))
         service = port.get('service') or {}
         name = service.get('@name', '')
         product = service.get('@product', '')
@@ -567,8 +581,8 @@ class PinCushionScan:
             if pdns_lookup:
                 http_urls.extend(self.expand_pdns_urls(ip_addr, scheme, port_number))
 
-        if banner and port_number:
-            clean_banner = banner.replace(chr(10), ' ').strip()
+        if combined_banner and port_number:
+            clean_banner = combined_banner.replace(chr(10), ' ').strip()
             status_str = f"{status}:{port_protocol}:{port_number}:{clean_banner}"
         elif port_number and service_name.strip():
             status_str = f"{status}:{port_protocol}:{port_number}:{service_name}"
