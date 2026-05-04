@@ -337,6 +337,40 @@ class PinCushionScan:
             ))
         return cmd_list
 
+    def nmap_ssh_auth_followup_cmd(self, masscan_json_filename):
+        """
+        Builds an nmap ssh-auth-methods command for port-22 IPs whose masscan banner
+        contains 'openssh'. These IPs are skipped by nmap_banner_cmd_from_masscan because
+        masscan already captured a banner, but we still want ssh-auth-methods script output.
+        Returns a list of (cmd_str, output_filename), empty if no qualifying IPs found.
+        """
+        if os.path.getsize(masscan_json_filename) == 0:
+            return []
+        combined_dict = self.load_masscan_json(masscan_json_filename)
+        ip_set = {
+            ip_addr
+            for ip_addr, ports in combined_dict.items()
+            for port in ports
+            if port.get('port') == 22
+            and 'openssh' in (port.get('service') or {}).get('banner', '').lower()
+        }
+        if not ip_set:
+            return []
+        ts = datetime.datetime.now().isoformat()
+        ip_filename = os.path.join(self.base_dir, f"nmap_ssh_followup_iplist_{ts}.txt")
+        nmap_output_filename = os.path.join(self.base_dir, f"nmap_ssh_followup_{ts}.xml")
+        with open(ip_filename, "w", encoding="utf-8") as f:
+            for ip_str in sorted(ip_set):
+                f.write(f"{ip_str}\n")
+        return [(
+            f"{self.nmap_bin} -e {self.interface_name} -n --version-intensity 3 "
+            f"--host-timeout 30s --max-retries 1 --min-hostgroup 64 --min-parallelism 64 "
+            f"--max-parallelism 256 --min-rate 300 -Pn -T{self.nmap_timing_num} "
+            f"--dns-servers {self.dns_server} --script=ssh-auth-methods -p22 "
+            f"-oX {nmap_output_filename} -iL {ip_filename}",
+            nmap_output_filename
+        )]
+
     def parse_masscan_tcp_json(self, masscan_json_filename, pdns_lookup=False):
         """Returns (port_data_list, http_port_list) for TCP ports masscan fingerprinted."""
         port_data_list, http_port_list = [], []
@@ -595,7 +629,11 @@ class PinCushionScan:
         port_list, http_list = [], []
         if skip_nmap:
             return port_list, http_list
-        for nmap_cmd, nmap_output in self.nmap_banner_cmd_from_masscan(masscan_file):
+        all_cmds = (
+            self.nmap_banner_cmd_from_masscan(masscan_file)
+            + self.nmap_ssh_auth_followup_cmd(masscan_file)
+        )
+        for nmap_cmd, nmap_output in all_cmds:
             xml_file = self.run_nmap_command(nmap_cmd, nmap_output)
             if xml_file:
                 tcp_ports, tcp_http = self.parse_nmap_xml(xml_file, pdns_lookup)
