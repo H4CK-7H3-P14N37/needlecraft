@@ -90,6 +90,9 @@ class PinCushionScan:
         self.dehashed_api_key = os.environ.get(
             "DEHASHED_API_KEY", kwargs.get("DEHASHED_API_KEY", "")
         )
+        self.substrings = ['apache/', 'nginx/', 'ubuntu', 'debian', 'password']
+        self.regex_pattern = r"([0-9]{1,2}\.){1,3}.?"
+        self.exclude_substrings = ['tls/', 'awselb/', 'server: gws']
 
     @staticmethod
     def set_config(assignments, show=False):
@@ -323,12 +326,13 @@ class PinCushionScan:
             with open(ip_filename, "w", encoding="utf-8") as f:
                 for ip_str in sorted(ip_set):
                     f.write(f"{ip_str}\n")
+            ssh_script = " --script=ssh-auth-methods" if port_num == 22 else ""
             cmd_list.append((
                 f"{self.nmap_bin} -e {self.interface_name} -n --version-intensity 3 "
                 f"--host-timeout 30s --max-retries 1 --min-hostgroup 64 --min-parallelism 64 "
                 f"--max-parallelism 256 --min-rate 300 -Pn -T{self.nmap_timing_num} "
-                f"--dns-servers {self.dns_server} -p{port_num} -oX {nmap_output_filename} "
-                f"-iL {ip_filename}",
+                f"--dns-servers {self.dns_server}{ssh_script} -p{port_num} "
+                f"-oX {nmap_output_filename} -iL {ip_filename}",
                 nmap_output_filename
             ))
         return cmd_list
@@ -475,6 +479,21 @@ class PinCushionScan:
                 nmap_output_filename
             ))
         return cmd_list
+
+    def get_flagged_patterns(self, banner):
+        """Return list of all patterns that match banner."""
+        if not banner:
+            return []
+        banner_lower = banner.lower().replace("http/1.1", "")
+        matched = [sub for sub in self.substrings if sub in banner_lower]
+        try:
+            if (re.search(self.regex_pattern, banner_lower)
+                    and ("dns" in banner_lower or "bind" in banner_lower)
+                    and not any(sub in banner_lower for sub in self.exclude_substrings)):
+                matched.append('dns-version')
+        except re.error:
+            pass
+        return matched
 
     @staticmethod
     def get_banner_from_scripts(script):
@@ -638,7 +657,10 @@ class PinCushionScan:
             "status",
             "protocol",
             "port",
-            "service-banner"]
+            "service-banner",
+            "flagged",
+            "flagged_patterns",
+        ]
         attack_surface_output_ports_filename = os.path.join(
             self.base_dir,
             f"attack_surface_ports_{datetime.datetime.now().isoformat()}.csv")
@@ -652,7 +674,10 @@ class PinCushionScan:
                 csv_writer = csv.writer(csvfile)
                 csv_writer.writerow(csv_columns)
                 for port_row in return_port_list:
-                    csv_writer.writerow(port_row.split(":"))
+                    parts = port_row.split(":", 4)
+                    banner = parts[4] if len(parts) > 4 else ""
+                    patterns = self.get_flagged_patterns(banner)
+                    csv_writer.writerow(parts + ['yes' if patterns else 'no', ';'.join(patterns)])
         if return_http_list:
             with open(
                 attack_surface_output_url_filename, 'w', newline='\n', encoding="utf-8"
