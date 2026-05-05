@@ -162,41 +162,72 @@ class PinCushionScan:
 
     @staticmethod
     def install_system_deps():
-        """Install apt system dependencies and configure tor. Elevates via sudo if not root."""
-        if os.geteuid() != 0:
+        """Install system dependencies and configure tor. On Linux, elevates via sudo if not root."""
+        is_macos = sys.platform == "darwin"
+
+        if not is_macos and os.geteuid() != 0:
             print("Root required — re-running with sudo...")
             result = subprocess.run(["sudo"] + sys.argv, check=False)
             sys.exit(result.returncode)
 
-        apt_packages = [
-            "curl", "xvfb", "python3", "python3-dev", "python3-venv", "git", "make", "gcc",
-            "tor", "ffmpeg", "sslscan", "nmap", "masscan", "eyewitness",
-            "libssl-dev", "g++", "libnss3", "libnss3-dev", "libnss3-tools",
-            "build-essential", "cmake", "libexpat1-dev", "zlib1g-dev", "libncurses-dev",
-            "libbz2-dev", "liblzma-dev", "libsqlite3-dev", "libffi-dev", "tcl-dev",
-            "linux-headers-generic", "libgdbm-dev", "libreadline-dev", "tk", "tk-dev",
-            "libgdbm-compat-dev", "libbluetooth-dev", "python3-pkgconfig",
-            "libgirepository1.0-dev", "mariadb-server", "libmariadb-dev", "iptables",
-            "libcairo2-dev", "libglib2.0-dev", "gir1.2-gtk-3.0", "pkg-config",
-            "libgirepository-2.0-dev", "nano",
-        ]
-        print("Installing system packages via apt...")
-        result = subprocess.run(["apt", "install", "-y"] + apt_packages, check=False)
-        if result.returncode != 0:
-            raise RuntimeError(f"apt install failed with exit code {result.returncode}")
+        if is_macos:
+            brew_packages = [
+                "curl", "python@3.13", "git", "make", "gcc",
+                "ffmpeg", "sslscan", "nmap", "masscan",
+                "openssl", "nss", "cmake", "expat", "zlib", "ncurses",
+                "bzip2", "xz", "sqlite", "libffi", "tcl-tk",
+                "gdbm", "readline", "pkg-config", "gobject-introspection",
+                "mariadb", "mariadb-connector-c",
+                "cairo", "glib", "gtk+3", "nano",
+            ]
+            print("Installing system packages via brew...")
+            result = subprocess.run(["brew", "install"] + brew_packages, check=False)
+            if result.returncode != 0:
+                raise RuntimeError(f"brew install failed with exit code {result.returncode}")
+        else:
+            distro_id = ""
+            try:
+                with open("/etc/os-release", encoding="utf-8") as _f:
+                    for _line in _f:
+                        _k, _, _v = _line.strip().partition("=")
+                        if _k == "ID":
+                            distro_id = _v.strip('"').lower()
+                            break
+            except OSError:
+                pass
 
-        print("Deploying torrc...")
-        torrc_src = importlib.resources.files("needlecraft.config").joinpath("torrc")
-        with importlib.resources.as_file(torrc_src) as torrc_path:
-            subprocess.run(["cp", "-f", str(torrc_path), "/etc/tor/torrc"], check=True)
-        subprocess.run(["systemctl", "restart", "tor"], check=True)
-        subprocess.run(["systemctl", "enable", "tor"], check=True)
+            apt_packages = [
+                "curl", "xvfb", "python3", "python3-dev", "python3-venv", "git", "make", "gcc",
+                "tor", "ffmpeg", "sslscan", "nmap", "masscan",
+                "libssl-dev", "g++", "libnss3", "libnss3-dev", "libnss3-tools",
+                "build-essential", "cmake", "libexpat1-dev", "zlib1g-dev", "libncurses-dev",
+                "libbz2-dev", "liblzma-dev", "libsqlite3-dev", "libffi-dev", "tcl-dev",
+                "linux-headers-generic", "libgdbm-dev", "libreadline-dev", "tk", "tk-dev",
+                "libgdbm-compat-dev", "libbluetooth-dev", "python3-pkgconfig",
+                "libgirepository1.0-dev", "mariadb-server", "libmariadb-dev", "iptables",
+                "libcairo2-dev", "libglib2.0-dev", "gir1.2-gtk-3.0", "pkg-config", "nano",
+            ]
+            if distro_id == "kali":
+                apt_packages += ["eyewitness", "libgirepository-2.0-dev"]
 
-        print("Applying iptables rules...")
-        subprocess.run(
-            ["iptables", "-A", "INPUT", "-p", "tcp", "--dport", "61000", "-j", "DROP"],
-            check=True,
-        )
+            print("Installing system packages via apt...")
+            result = subprocess.run(["apt", "install", "-y"] + apt_packages, check=False)
+            if result.returncode != 0:
+                raise RuntimeError(f"apt install failed with exit code {result.returncode}")
+
+            print("Deploying torrc...")
+            torrc_src = importlib.resources.files("needlecraft.config").joinpath("torrc")
+            with importlib.resources.as_file(torrc_src) as torrc_path:
+                subprocess.run(["cp", "-f", str(torrc_path), "/etc/tor/torrc"], check=True)
+            subprocess.run(["systemctl", "restart", "tor"], check=True)
+            subprocess.run(["systemctl", "enable", "tor"], check=True)
+
+            print("Applying iptables rules...")
+            subprocess.run(
+                ["iptables", "-A", "INPUT", "-p", "tcp", "--dport", "61000", "-j", "DROP"],
+                check=True,
+            )
+
         print("Done.")
 
     def top_100_tcp_massscan(self, ip_list_filename):
