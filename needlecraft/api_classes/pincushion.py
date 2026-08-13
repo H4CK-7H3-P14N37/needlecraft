@@ -219,8 +219,7 @@ class PinCushionScan:
             torrc_src = importlib.resources.files("needlecraft.config").joinpath("torrc")
             with importlib.resources.as_file(torrc_src) as torrc_path:
                 subprocess.run(["cp", "-f", str(torrc_path), "/etc/tor/torrc"], check=True)
-            subprocess.run(["systemctl", "restart", "tor"], check=True)
-            subprocess.run(["systemctl", "enable", "tor"], check=True)
+            print("Tor is not started automatically. Start it with: systemctl start tor")
 
             print("Applying iptables rules...")
             subprocess.run(
