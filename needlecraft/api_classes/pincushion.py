@@ -222,10 +222,13 @@ class PinCushionScan:
             print("Tor is not started automatically. Start it with: systemctl start tor")
 
             print("Applying iptables rules...")
-            subprocess.run(
-                ["iptables", "-A", "INPUT", "-p", "tcp", "--dport", "61000", "-j", "DROP"],
-                check=True,
-            )
+            try:
+                subprocess.run(
+                    ["iptables", "-A", "INPUT", "-p", "tcp", "--dport", "61000", "-j", "DROP"],
+                    check=True,
+                )
+            except (subprocess.CalledProcessError, OSError) as exc:
+                print(f"Failed to apply iptables rules, skipping: {exc}")
 
         print("Done.")
 
