@@ -4,8 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "needlecraft"
-version = "1.0.1"
+version = "1.0.2"
 description = "External attack surface recon toolkit for red team engagements: port/SSL scanning, passive DNS, OSINT search (Shodan, InternetDB, Dehashed, MaxMind), screenshotting, and attack surface report generation."
+readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "dnspython",

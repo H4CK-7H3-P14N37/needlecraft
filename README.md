@@ -1,4 +1,18 @@
-# Needlecraft
+# 🪡 Needlecraft
+
+**External attack surface recon toolkit for red teamers.** One CLI to scan, search, screenshot, and report — from first port sweep to finished deliverable.
+
+Needlecraft ships two commands:
+
+- **`exercism`** — recon and scanning: ports, SSL/TLS, DNS, OSINT, screenshots, Tor.
+- **`salvare`** — turns raw findings into a polished attack surface report.
+
+## Why Needlecraft
+
+- 🎯 **One tool, whole workflow** — stop stitching together nmap, masscan, sslscan, EyeWitness, and a dozen OSINT APIs by hand.
+- 🔍 **OSINT built in** — Shodan, InternetDB, Dehashed, MaxMind, and WHOIS/subdomain recon out of the box.
+- 🧅 **Tor-aware** — screenshot `.onion` sites without extra plumbing.
+- 📄 **Report generation** — `salvare` compiles ports, ciphers, certs, and screenshots into a client-ready `.docx`.
 
 ## Installation
 
@@ -14,9 +28,13 @@ pip install .
 ```
 
 ### 3. Install system dependencies
-Installs apt packages, deploys `torrc`, and applies iptables rules. Requires root.
+Installs apt packages and deploys `torrc`. Requires root.
 ```bash
 exercism install-deps
+```
+Tor is not started automatically. When you need it:
+```bash
+systemctl start tor
 ```
 
 ## Configuration
@@ -128,3 +146,7 @@ For making changes without reinstalling:
 ```bash
 pip install -e .
 ```
+
+## Disclaimer
+
+Needlecraft is built for authorized security testing. Only point it at assets you own or have explicit written permission to assess.
