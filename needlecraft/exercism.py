@@ -107,6 +107,12 @@ def main():
     )
     parser_installdeps.set_defaults(_install_deps=True)
 
+    # uninstall setuid-root launchers
+    parser_uninstalldeps = subparsers.add_parser(
+        'uninstall-deps', help='remove the setuid-root launchers from /usr/local/bin',
+    )
+    parser_uninstalldeps.set_defaults(_uninstall_deps=True)
+
     # configure API keys / credentials
     parser_config = subparsers.add_parser('config', help='set API keys and credentials')
     parser_config.add_argument(
@@ -124,6 +130,9 @@ def main():
 
     if args_dict.get('_install_deps'):
         PinCushionScan.install_system_deps()
+
+    elif args_dict.get('_uninstall_deps'):
+        PinCushionScan.uninstall_system_deps()
 
     elif 'assignments' in args_dict:
         PinCushionScan.set_config(args.assignments, show=args.show)

@@ -5,6 +5,7 @@ import csv
 import json
 import base64
 import shutil
+import tempfile
 import datetime
 import xmltodict
 import subprocess
@@ -230,7 +231,101 @@ class PinCushionScan:
             except (subprocess.CalledProcessError, OSError) as exc:
                 print(f"Failed to apply iptables rules, skipping: {exc}")
 
+        PinCushionScan._install_setuid_launchers()
+
         print("Done.")
+
+    @staticmethod
+    def _install_setuid_launchers(dest_dir="/usr/local/bin"):
+        """Install setuid-root launchers for the console scripts into a system path.
+
+        The ``exercism`` and ``salvare`` entry points are Python wrapper scripts,
+        and both Linux and macOS ignore the setuid bit on interpreted scripts for
+        security reasons. To make the commands run as root regardless of the
+        invoking user, we compile a tiny C launcher per command that drops to a
+        full root uid/gid and then execs the real venv script. The compiled
+        launcher is installed root-owned with mode 4755 (setuid root).
+        """
+        commands = ("exercism", "salvare")
+        # Use sys.executable directly, NOT its realpath: in a venv, bin/python is
+        # a symlink to the system interpreter (e.g. /usr/bin/python3.14), so
+        # realpath would resolve away from the venv's bin/ — where the console
+        # scripts actually live — and into the system bin/ where they don't.
+        bin_dir = os.path.dirname(sys.executable)
+
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        if compiler is None:
+            print("No C compiler (cc/gcc/clang) found; skipping setuid launcher install.")
+            return
+
+        os.makedirs(dest_dir, exist_ok=True)
+
+        for name in commands:
+            target = os.path.join(bin_dir, name)
+            if not os.path.exists(target):
+                print(f"Console script not found, skipping: {target}")
+                continue
+
+            # The launcher's only job: become root, then exec the real script.
+            # The target path is baked in as a C string literal.
+            c_source = (
+                "#include <unistd.h>\n"
+                "#include <stdio.h>\n"
+                "int main(int argc, char **argv) {\n"
+                "    if (setgid(0) != 0 || setuid(0) != 0) {\n"
+                '        perror("failed to elevate to root");\n'
+                "        return 1;\n"
+                "    }\n"
+                f'    argv[0] = "{target}";\n'
+                f'    execv("{target}", argv);\n'
+                '    perror("exec failed");\n'
+                "    return 1;\n"
+                "}\n"
+            )
+
+            dest = os.path.join(dest_dir, name)
+            with tempfile.TemporaryDirectory() as tmp:
+                src_path = os.path.join(tmp, f"{name}.c")
+                with open(src_path, "w", encoding="utf-8") as _f:
+                    _f.write(c_source)
+                print(f"Compiling setuid launcher for {name} -> {dest}")
+                result = subprocess.run(
+                    [compiler, "-O2", "-o", dest, src_path], check=False)
+                if result.returncode != 0:
+                    raise RuntimeError(
+                        f"Failed to compile setuid launcher for {name} "
+                        f"(exit code {result.returncode})")
+
+            os.chown(dest, 0, 0)
+            os.chmod(dest, 0o4755)
+            print(f"Installed setuid-root launcher: {dest}")
+
+    @staticmethod
+    def uninstall_system_deps():
+        """Remove the setuid-root launchers. On Linux, elevates via sudo if not root."""
+        is_macos = sys.platform == "darwin"
+
+        if not is_macos and os.geteuid() != 0:
+            print("Root required — re-running with sudo...")
+            result = subprocess.run(["sudo"] + sys.argv, check=False)
+            sys.exit(result.returncode)
+
+        PinCushionScan._remove_setuid_launchers()
+        print("Done.")
+
+    @staticmethod
+    def _remove_setuid_launchers(dest_dir="/usr/local/bin"):
+        """Remove the setuid-root launchers installed into a system path."""
+        commands = ("exercism", "salvare")
+        for name in commands:
+            dest = os.path.join(dest_dir, name)
+            try:
+                os.remove(dest)
+                print(f"Removed setuid-root launcher: {dest}")
+            except FileNotFoundError:
+                print(f"Launcher not present, skipping: {dest}")
+            except OSError as exc:
+                print(f"Failed to remove {dest}: {exc}")
 
     def top_100_tcp_massscan(self, ip_list_filename):
         """masscan of the top 100 TCP ports"""
